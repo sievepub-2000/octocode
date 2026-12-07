@@ -115,10 +115,15 @@ export class LiveValue<T> {
 	}
 
 	/**
-	 * Remove all subscribers
+	 * Remove all subscribers and cancel any pending batch notification
 	 */
 	clearSubscribers(): void {
 		this.subscribers.clear()
+		if (this.batchTimeout) {
+			clearTimeout(this.batchTimeout)
+			this.batchTimeout = null
+		}
+		this.batchedValue = null
 	}
 
 	/**

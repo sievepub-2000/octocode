@@ -136,15 +136,19 @@ export class SecurityPolicyManager {
 		}
 
 		// 1. Blacklist scan on the FULL command: chaining must never smuggle
-		//    a blocked command past a whitelisted prefix.
-		const fullMatch = findMatchingPattern(
-			command,
-			this.policy.patterns.filter((p) => p.type === "-"),
+		//    a blocked command past a whitelisted prefix. Literal (wildcard-free)
+		//    blacklist patterns are also checked as substrings, so payloads like
+		//    a fork bomb embedded in a chain are caught even when anchoring fails.
+		const blacklist = this.policy.patterns.filter((p) => p.type === "-")
+		const fullMatch = findMatchingPattern(command, blacklist)
+		const literalBlock = blacklist.some(
+			(p) => !p.pattern.includes("*") && !p.pattern.includes("?") && command.includes(p.pattern),
 		)
-		if (fullMatch) {
+		if (fullMatch || literalBlock) {
+			const matched = fullMatch ?? blacklist.find((p) => command.includes(p.pattern))
 			return {
 				type: "blocked",
-				reason: fullMatch.description || `Pattern "${fullMatch.pattern}" is blocked`,
+				reason: matched?.description || `Pattern "${matched?.pattern}" is blocked`,
 			}
 		}
 
@@ -172,10 +176,23 @@ export class SecurityPolicyManager {
 
 	/**
 	 * Evaluate a single (unchained) command segment.
+	 * Blacklist is checked BEFORE network widening so "-" semantics always win.
+	 * Network detection is scoped to THIS segment, not the original full command.
 	 */
 	private evaluateSingle(command: string, rawInput: RawInput | undefined, context: PolicyContext): PolicyDecision {
-		// Network widening: never auto-approved unless policy opts in
-		const widens = widensAccess(rawInput) || context.isNetworkOperation === true
+		// 1. Segment-level blacklist first (strictest wins)
+		const segmentBlacklist = this.policy.patterns.filter((p) => p.type === "-")
+		const segmentBlock = findMatchingPattern(command, segmentBlacklist)
+		if (segmentBlock) {
+			return {
+				type: "blocked",
+				reason: segmentBlock.description || `Pattern "${segmentBlock.pattern}" is blocked`,
+			}
+		}
+
+		// 2. Network widening: scoped to this segment, never auto-approved unless policy opts in
+		const segmentInput: RawInput = { ...rawInput, command, args: undefined }
+		const widens = widensAccess(segmentInput) || context.isNetworkOperation === true
 		if (widens && !this.policy.allowNetworkByDefault) {
 			const promptContext = context.promptContext ? ` (${context.promptContext})` : ""
 			return {
@@ -184,7 +201,7 @@ export class SecurityPolicyManager {
 			}
 		}
 
-		// Find matching pattern (first match wins among remaining types)
+		// 3. Find matching pattern (first match wins among remaining types)
 		const matchedPattern = findMatchingPattern(command, this.policy.patterns)
 
 		if (matchedPattern) {

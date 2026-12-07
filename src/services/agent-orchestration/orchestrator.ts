@@ -135,18 +135,18 @@ export class AgentOrchestrator {
 				metadata: {},
 			}
 
-			// Execute through middleware pipeline
-			const finalContext = await this.middlewarePipeline.execute(context)
+			// Execute through middleware pipeline (with optional per-agent timeout)
+			const finalContext = await this.runPipeline(context, agent.timeoutMs)
 
-			// TODO: Actually execute the agent (this is a placeholder)
-			// In real implementation, this would call the LLM/agent runtime
-			
+			// SECURITY: agent execution is intentionally NOT implemented yet.
+			// Returning success here would produce false-success telemetry and
+			// business flow. Integrate with OctoCodeRuntime before enabling.
 			const result: TaskResult = {
 				taskId: task.id,
-				success: true,
-				output: { message: "Agent executed successfully" },
+				success: false,
+				error: "Agent execution is not implemented yet; integrate with OctoCodeRuntime before use",
 				executionTimeMs: Date.now() - startTime,
-				iterations: 1,
+				iterations: 0,
 				metadata: finalContext.metadata,
 			}
 
@@ -167,6 +167,29 @@ export class AgentOrchestrator {
 			return result
 		} finally {
 			this.activeTasks.delete(task.id)
+		}
+	}
+
+	/**
+	 * Run the middleware pipeline, enforcing the agent's timeoutMs when set.
+	 */
+	private async runPipeline(context: MiddlewareContext, timeoutMs?: number): Promise<MiddlewareContext> {
+		const execution = this.middlewarePipeline.execute(context)
+
+		if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+			return execution
+		}
+
+		let timer: NodeJS.Timeout | undefined
+		try {
+			return await Promise.race([
+				execution,
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => reject(new Error(`Task timed out after ${timeoutMs}ms`)), timeoutMs)
+				}),
+			])
+		} finally {
+			if (timer) clearTimeout(timer)
 		}
 	}
 
@@ -220,13 +243,14 @@ export class AgentOrchestrator {
 				)
 			}
 
-			// Create task for this node (counter guarantees uniqueness)
+			// Create task for this node (counter guarantees uniqueness).
+			// Copy variables so middleware mutations cannot bleed across nodes.
 			this.taskCounter++
 			const task: AgentTask = {
 				id: `${workflowId}-${node.id}-${this.taskCounter}`,
 				agentId: node.agentId,
 				input: initialInput,
-				context: workflow.variables,
+				context: { ...workflow.variables },
 			}
 
 			const result = await this.executeTask(task)

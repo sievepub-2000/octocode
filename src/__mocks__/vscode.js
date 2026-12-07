@@ -141,7 +141,17 @@ export class SourceBreakpoint {
 	}
 }
 export const Selection = mockSelection
-export const Disposable = mockDisposable
+// Disposable must be a constructor: extension.ts calls `new vscode.Disposable(fn)`
+export class Disposable {
+	constructor(onDispose) {
+		this._onDispose = onDispose
+	}
+	dispose() {
+		if (typeof this._onDispose === "function") {
+			this._onDispose()
+		}
+	}
+}
 export const ThemeIcon = class {
 	constructor(id) {
 		this.id = id

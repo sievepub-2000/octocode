@@ -50,7 +50,7 @@ describe("AgentOrchestrator", () => {
 			expect(result.taskId).toBe("task-1")
 		})
 
-		it("should execute task for registered agent", async () => {
+		it("should report not-implemented for registered agent (no fake success)", async () => {
 			const orchestrator = new AgentOrchestrator(makeConfig())
 			const result = await orchestrator.executeTask({
 				id: "task-2",
@@ -58,9 +58,29 @@ describe("AgentOrchestrator", () => {
 				input: "write a sort function",
 			})
 
-			expect(result.success).toBe(true)
+			// Execution is intentionally not wired to a runtime yet; must never
+			// report success (audit finding H-2)
+			expect(result.success).toBe(false)
+			expect(result.error).toContain("not implemented")
 			expect(result.taskId).toBe("task-2")
 			expect(result.executionTimeMs).toBeGreaterThanOrEqual(0)
+		})
+
+		it("should enforce agent timeoutMs", async () => {
+			const orchestrator = new AgentOrchestrator(
+				makeConfig({
+					agents: [{ id: "slow", name: "Slow Agent", timeoutMs: 30 }],
+					middleware: [
+						// Middleware that never resolves, simulating a hung agent
+						() => new Promise(() => {}),
+					],
+				}),
+			)
+
+			const result = await orchestrator.executeTask({ id: "task-timeout", agentId: "slow", input: "x" })
+
+			expect(result.success).toBe(false)
+			expect(result.error).toContain("timed out")
 		})
 
 		it("should store task results", async () => {
@@ -69,7 +89,8 @@ describe("AgentOrchestrator", () => {
 
 			const stored = orchestrator.getTaskResult("task-3")
 			expect(stored).toBeDefined()
-			expect(stored?.success).toBe(true)
+			expect(stored?.success).toBe(false)
+			expect(stored?.error).toContain("not implemented")
 		})
 
 		it("should clean up active tasks after completion", async () => {
@@ -146,8 +167,9 @@ describe("AgentOrchestrator", () => {
 			const results = await orchestrator.executeWorkflow("code-review", "build a feature")
 
 			expect(results.length).toBe(2)
-			expect(results[0].success).toBe(true)
-			expect(results[1].success).toBe(true)
+			// Both nodes run through the (not-yet-implemented) executor
+			expect(results[0].success).toBe(false)
+			expect(results[1].success).toBe(false)
 		})
 
 		it("should stop at workflow end", async () => {
@@ -223,8 +245,9 @@ describe("AgentOrchestrator", () => {
 			const stats = orchestrator.getStatistics()
 			expect(stats.totalAgents).toBe(2)
 			expect(stats.totalWorkflows).toBe(1)
-			expect(stats.completedTasks).toBe(1)
-			expect(stats.failedTasks).toBe(1)
+			// Execution is not implemented yet, so even valid-agent tasks fail (H-2)
+			expect(stats.completedTasks).toBe(0)
+			expect(stats.failedTasks).toBe(2)
 			expect(stats.activeTasks).toBe(0)
 		})
 

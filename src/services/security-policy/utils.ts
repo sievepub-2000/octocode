@@ -96,14 +96,49 @@ export function hasShellChaining(command: string): boolean {
 
 /**
  * Split a chained command into individual segments.
- * Splits on chaining operators and command-substitution boundaries.
+ * Splits on chaining operators and command-substitution boundaries while
+ * respecting single/double quotes and backslash escapes, so metacharacters
+ * inside quoted strings (e.g. `git commit -m "a && b"`) stay intact.
  * Falls back to the original command when no chaining is present.
  */
 export function splitShellCommands(command: string): string[] {
-	return command
-		.split(/&&|\|\||[;|&\n`()]/)
-		.map((segment) => segment.trim())
-		.filter((segment) => segment.length > 0)
+	const segments: string[] = []
+	let current = ""
+	let quote: "'" | '"' | "`" | null = null
+
+	for (let i = 0; i < command.length; i++) {
+		const ch = command[i]
+
+		// Backslash escape: consume the next character literally
+		if (ch === "\\" && i + 1 < command.length) {
+			current += ch + command[i + 1]
+			i++
+			continue
+		}
+
+		if (quote) {
+			current += ch
+			if (ch === quote) quote = null
+			continue
+		}
+
+		if (ch === "'" || ch === '"' || ch === "`") {
+			quote = ch
+			current += ch
+			continue
+		}
+
+		if (";&|()\n".includes(ch)) {
+			segments.push(current)
+			current = ""
+			continue
+		}
+
+		current += ch
+	}
+
+	segments.push(current)
+	return segments.map((segment) => segment.trim()).filter((segment) => segment.length > 0)
 }
 
 /**

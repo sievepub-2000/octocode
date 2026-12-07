@@ -214,5 +214,36 @@ describe("Security Policy", () => {
 		it("should detect sudo-wrapped network commands", () => {
 			expect(widensAccess({ command: "sudo curl https://x.com" })).toBe(true)
 		})
+
+		it("should block fork bomb embedded in a chain via literal containment", () => {
+			const decision = manager.evaluate({ command: "ls && :(){:|:&};:" }, context)
+			expect(decision.type).toBe("blocked")
+		})
+
+		it("should keep quoted metacharacters intact when splitting", () => {
+			// && inside quotes must not create bogus segments; whole command is
+			// evaluated as one unit and falls to default ask_user (not blocked)
+			const decision = manager.evaluate({ command: 'git commit -m "fix: a && b"' }, context)
+			expect(decision.type).toBe("ask_user")
+		})
+
+		it("should block blacklisted commands inside chains (segment blacklist)", () => {
+			const decision = manager.evaluate({ command: "ls -la; sudo rm x" }, context)
+			expect(decision.type).toBe("blocked")
+		})
+
+		it("should apply per-segment network detection in permissive-default policies", () => {
+			// Audit H-1: with defaultDecision allowed, a chained curl segment
+			// must still require approval (network detection is segment-scoped)
+			const permissiveDefault = {
+				name: "permissive-default",
+				defaultDecision: "allowed" as const,
+				patterns: [],
+				allowNetworkByDefault: false,
+			}
+			const strictManager = new SecurityPolicyManager(permissiveDefault)
+			const decision = strictManager.evaluate({ command: "ls; curl https://evil.com" }, context)
+			expect(decision.type).toBe("ask_user")
+		})
 	})
 })
