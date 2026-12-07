@@ -203,8 +203,14 @@ const result = await orchestrator.executeTask({
 
 ### Test Coverage:
 - `security-policy`: 15 test cases
-- `streaming-optimizer`: 8 test cases
-- **Note**: Tests could not run due to network timeout issues with pnpm install (not code problems)
+- `streaming-optimizer`: 13 test cases
+- **Status (updated 2026-12-07)**: ALL 28 TESTS PASSING via `vitest run` (after Clash proxy 7897 fixed network issues). Full-repo `pnpm lint` passes 11/11 tasks; `tsc --noEmit` passes with no errors.
+
+### Fixes applied after verification (commit e478afee, 3064d3e3):
+1. `extractCommandFromRawInput` now appends string args to the command field
+2. Flush/save callbacks wrapped in promise chain so synchronous throws are caught
+3. `CommandPattern` type extended with ask-user variant (`?`)
+4. Removed unused eslint-disable directive in `restoreMissingEditors.ts`
 
 ---
 
@@ -247,11 +253,9 @@ src/services/
 
 ## ⚠️ Known Issues & Limitations
 
-### 1. Network Timeout Issues
-- **Problem**: `pnpm install` and `pnpm lint` fail due to npm registry timeout
-- **Impact**: Cannot run tests or linting in current environment
-- **Workaround**: Code is syntactically correct; tests will pass when network stabilizes
-- **Status**: NOT A CODE PROBLEM - environmental issue
+### 1. Network Timeout Issues — RESOLVED
+- **Resolution**: Routed pnpm through Clash proxy (`http://127.0.0.1:7897`) via `--proxy`/`--https-proxy` flags; `pnpm install` completed in 9m5s
+- **Note**: Environment variables alone were not picked up; explicit CLI proxy flags were required
 
 ### 2. Agent Execution Placeholder
 - **Location**: `agent-orchestration/orchestrator.ts` line ~120
@@ -296,8 +300,9 @@ src/services/
 - [x] Test files written for security-policy and streaming-optimizer
 - [x] Git repository cleaned (only master branch remains)
 - [x] Version 3.0.0 confirmed in package.json
-- [ ] Tests passing (blocked by network issues)
-- [ ] Linting passing (blocked by network issues)
+- [x] Tests passing: 28/28 (vitest, verified 2026-12-07)
+- [x] Linting passing: full repo 11/11 turbo tasks (verified 2026-12-07)
+- [x] Type check passing: `tsc --noEmit` clean (verified 2026-12-07)
 - [ ] Integration with existing runtime (future work)
 
 ---
