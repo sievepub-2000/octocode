@@ -1,5 +1,18 @@
 # OctoCode changelog
 
+## 4.0.0
+
+### New Features
+- **Sub-agent system**: user-configurable sub-agents with three role presets (code fixing / planning-research / daily execution), model name/endpoint/API key inputs (keys in SecretStorage), one-click provider auto-detection, and full manual overrides (API format, tool-call format, context window, temperature, max tokens).
+- **Shared provider interface (ADR 0002)**: single source of truth for provider connections and capabilities (\src/services/model-providers\), unified detection scheme (OpenAI-compatible + Anthropic + model heuristics), dual-format chat client with SSE streaming, usage reporting, first-byte timeout and cancellation.
+- **Right-side SubAgent panel** (Claude design system): conversational I/O window per sub-agent with 40ms delta batching (rune-style), collapsible layout, dark/light support, embedded profile editor.
+- **Orchestration defaults**: main agent defaults to lead + group-discussion mode with a built-in work plan template; solo mode when no sub-agents are configured; distinct model assignment per agent with reuse only when choices are scarce.
+- **Security policy hardening**: shell-chaining and command-substitution analysis, quote-aware splitting, blacklist-first evaluation, network widening heuristics that agent-supplied flags cannot suppress, capability gate on workbench MCP invocations.
+- **Harness2 as default harness**: base guidance merges project AGENTS.md/CLAUDE.md and grok harness conventions within the upstream budget (see desktop-shell environment-scripts).
+
+### Quality
+- 6400+ unit tests passing; tri-party review (GLM + Qwen + architect subagent) findings fixed; full-repo lint and type checks clean.
+
 ## 3.0.0
 
 ### Bug Fixes
