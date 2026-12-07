@@ -31,8 +31,8 @@ export interface RawInput {
 export interface CommandPattern {
 	/** Glob pattern (e.g., "git *", "npm install") */
 	pattern: string
-	/** Whether this is a whitelist (+) or blacklist (-) entry */
-	type: "+" | "-"
+	/** Whitelist (+), blacklist (-), or ask-user (?) entry */
+	type: "+" | "-" | "?"
 	/** Optional description for user prompts */
 	description?: string
 }

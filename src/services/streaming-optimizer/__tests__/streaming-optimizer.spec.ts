@@ -12,7 +12,7 @@ describe("StreamingOptimizer", () => {
 	})
 
 	describe("batching updates", () => {
-		it("should batch multiple updates within flush delay", () => {
+		it("should batch multiple updates within flush delay", async () => {
 			const optimizer = new StreamingOptimizer({ flushDelayMs: 40 })
 			const flushed: BatchUpdate[] = []
 
@@ -26,13 +26,13 @@ describe("StreamingOptimizer", () => {
 
 			expect(optimizer.getQueueSizes().updates).toBe(3)
 
-			vi.advanceTimersByTime(40)
+			await vi.advanceTimersByTimeAsync(40)
 
 			expect(flushed.length).toBe(3)
 			expect(optimizer.getQueueSizes().updates).toBe(0)
 		})
 
-		it("should force flush when max batch size reached", () => {
+		it("should force flush when max batch size reached", async () => {
 			const optimizer = new StreamingOptimizer({ maxBatchSize: 3, flushDelayMs: 1000 })
 			const flushed: BatchUpdate[] = []
 
@@ -43,6 +43,9 @@ describe("StreamingOptimizer", () => {
 			optimizer.queueUpdate("u1", {})
 			optimizer.queueUpdate("u2", {})
 			optimizer.queueUpdate("u3", {}) // This should trigger immediate flush
+
+			// Callback delivery is async (promise-wrapped); let microtasks drain
+			await vi.advanceTimersByTimeAsync(0)
 
 			expect(flushed.length).toBe(3)
 			expect(optimizer.getQueueSizes().updates).toBe(0)
@@ -60,7 +63,7 @@ describe("StreamingOptimizer", () => {
 	})
 
 	describe("coalescing saves", () => {
-		it("should coalesce saves with same key", () => {
+		it("should coalesce saves with same key", async () => {
 			const optimizer = new StreamingOptimizer({ saveCoalescingMs: 250 })
 			const saved: CoalescedSave[] = []
 
@@ -74,14 +77,14 @@ describe("StreamingOptimizer", () => {
 
 			expect(optimizer.getQueueSizes().saves).toBe(1)
 
-			vi.advanceTimersByTime(250)
+			await vi.advanceTimersByTimeAsync(250)
 
 			expect(saved.length).toBe(1)
 			expect(saved[0].coalesceCount).toBe(3)
 			expect(saved[0].data).toEqual({ version: 3 })
 		})
 
-		it("should keep different keys separate", () => {
+		it("should keep different keys separate", async () => {
 			const optimizer = new StreamingOptimizer({ saveCoalescingMs: 250 })
 			const saved: CoalescedSave[] = []
 
@@ -92,7 +95,7 @@ describe("StreamingOptimizer", () => {
 			optimizer.queueSave("task-1", { data: "a" })
 			optimizer.queueSave("task-2", { data: "b" })
 
-			vi.advanceTimersByTime(250)
+			await vi.advanceTimersByTimeAsync(250)
 
 			expect(saved.length).toBe(2)
 		})

@@ -18,24 +18,21 @@ export function extractCommandFromRawInput(rawInput: RawInput | undefined): stri
 		return undefined
 	}
 
-	// Only extract from structured command field
+	// Extract from structured command field, appending string args when present
 	if (typeof rawInput.command === "string" && rawInput.command.trim().length > 0) {
-		return rawInput.command.trim()
+		const base = rawInput.command.trim()
+		if (Array.isArray(rawInput.args) && rawInput.args.length > 0) {
+			const argStr = rawInput.args.filter((arg): arg is string => typeof arg === "string").join(" ")
+			return argStr.length > 0 ? `${base} ${argStr}` : base
+		}
+		return base
 	}
 
-	// Fallback: reconstruct from args if command is array-like
+	// Fallback: reconstruct from args when no command field
 	if (Array.isArray(rawInput.args) && rawInput.args.length > 0) {
-		const parts: string[] = []
-		if (typeof rawInput.command === "string") {
-			parts.push(rawInput.command.trim())
-		}
-		for (const arg of rawInput.args) {
-			if (typeof arg === "string") {
-				parts.push(arg)
-			}
-		}
-		if (parts.length > 0) {
-			return parts.join(" ")
+		const argStr = rawInput.args.filter((arg): arg is string => typeof arg === "string").join(" ")
+		if (argStr.length > 0) {
+			return argStr
 		}
 	}
 

@@ -139,9 +139,13 @@ export class StreamingOptimizer {
 		}
 
 		if (this.flushCallback) {
-			Promise.resolve(this.flushCallback(updates)).catch((err) => {
-				console.error("[StreamingOptimizer] Flush callback error:", err)
-			})
+			const callback = this.flushCallback
+			// Wrap in a promise chain so synchronous throws are also caught
+			Promise.resolve()
+				.then(() => callback(updates))
+				.catch((err) => {
+					console.error("[StreamingOptimizer] Flush callback error:", err)
+				})
 		}
 	}
 
@@ -166,9 +170,13 @@ export class StreamingOptimizer {
 		}
 
 		if (this.saveCallback) {
-			Promise.resolve(this.saveCallback(saves)).catch((err) => {
-				console.error("[StreamingOptimizer] Save callback error:", err)
-			})
+			const callback = this.saveCallback
+			// Wrap in a promise chain so synchronous throws are also caught
+			Promise.resolve()
+				.then(() => callback(saves))
+				.catch((err) => {
+					console.error("[StreamingOptimizer] Save callback error:", err)
+				})
 		}
 	}
 
