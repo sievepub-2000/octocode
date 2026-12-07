@@ -125,9 +125,22 @@ export interface ExtensionMessage {
 		| "runtimeResponse"
 		| "extensionState"
 		| "languagePacks"
+		// Sub-agent responses
+		| "subagentListResponse"
+		| "subagentProbeResponse"
+		| "subagentChatDelta"
+		| "subagentChatResponse"
 	text?: string
 	/** For fileContent: { path, content, error? } */
 	fileContent?: { path: string; content: string | null; error?: string }
+	/** Sub-agent profiles for subagentListResponse */
+	subagentProfiles?: SubAgentProfileView[]
+	/** Probe report for subagentProbeResponse */
+	subagentProbe?: { requestId: string; report: SubAgentProbeReport }
+	/** Streaming delta for subagentChatDelta */
+	subagentChatDelta?: { profileId: string; delta: string }
+	/** Final result for subagentChatResponse */
+	subagentChatResponse?: { profileId: string; content: string; error?: string; cancelled?: boolean }
 	codeIndexSearch?: {
 		workspacePath?: string
 		matches: { filePath: string; startLine: number; endLine: number; text: string }[]
@@ -498,6 +511,59 @@ export interface ProviderModelsResponseValues {
 	error?: string
 }
 
+export type SubAgentRoleName = "coder" | "planner" | "executor"
+
+export interface SubAgentConnectionPayload {
+	baseUrl: string
+	modelName: string
+	apiFormat?: "openai" | "anthropic" | "auto"
+	toolCallFormat?: "openai" | "anthropic" | "none" | "auto"
+}
+
+export interface SubAgentCapabilitiesPayload {
+	contextWindow?: number
+	supportsTools?: boolean | "auto"
+	temperature?: number
+	maxTokens?: number
+}
+
+/** Sub-agent profile as sent by the webview for subagentSaveProfile */
+export interface SubAgentProfilePayload {
+	id?: string
+	name: string
+	role: SubAgentRoleName
+	systemPrompt?: string
+	connection: SubAgentConnectionPayload
+	/** Plaintext key travels only over the local webview bridge; stored in SecretStorage */
+	apiKey?: string
+	clearApiKey?: boolean
+	capabilities?: SubAgentCapabilitiesPayload
+	enabled?: boolean
+}
+
+/** Sub-agent profile as returned to the webview (never contains the key) */
+export interface SubAgentProfileView {
+	id: string
+	name: string
+	role: SubAgentRoleName
+	systemPrompt: string
+	connection: SubAgentConnectionPayload
+	capabilities: Required<SubAgentCapabilitiesPayload> & { supportsTools: boolean | "auto" }
+	apiKeyStored: boolean
+	enabled: boolean
+	createdAt: number
+}
+
+export interface SubAgentProbeReport {
+	ok: boolean
+	apiFormat?: "openai" | "anthropic"
+	models: string[]
+	suggestedConnection: { apiFormat?: "openai" | "anthropic"; toolCallFormat?: "openai" | "anthropic" | "none" }
+	suggestedCapabilities: { contextWindow?: number; supportsTools?: boolean }
+	notes: string[]
+	error?: string
+}
+
 export interface WebviewMessage {
 	type:
 		| "updateTodoList"
@@ -713,6 +779,22 @@ export interface WebviewMessage {
 		| "deleteRule"
 		| "openRuleFile"
 		| "openRulesDirectory"
+		// Sub-agent messages
+		| "subagentListRequest"
+		| "subagentSaveProfile"
+		| "subagentDeleteProfile"
+		| "subagentProbeRequest"
+		| "subagentChatRequest"
+		| "subagentChatCancel"
+		| "subagentClearHistory"
+	/** Profile payload for subagentSaveProfile */
+	subagentProfile?: SubAgentProfilePayload
+	/** Profile id for sub-agent lifecycle/chat messages */
+	subagentProfileId?: string
+	/** User message for subagentChatRequest */
+	subagentMessage?: string
+	/** Probe details for subagentProbeRequest */
+	subagentProbe?: { requestId: string; baseUrl: string; apiKey?: string }
 	text?: string
 	taskId?: string
 	projectId?: string

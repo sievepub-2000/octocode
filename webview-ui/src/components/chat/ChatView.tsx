@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react"
 import { ChevronDown } from "lucide-react"
+import { SubAgentPanel } from "@src/components/subagent/SubAgentPanel"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import type { ExtensionMessage, QueuedMessage, RuntimeEvent, RuntimeTask, RuntimePlanEntry } from "@roo-code/types"
 import { isRetiredProvider } from "@roo-code/types"
@@ -506,10 +507,8 @@ const ChatView = forwardRef<ChatViewRef, ChatViewProps>(({ isHidden }, ref) => {
 		}
 	}, [publish, flush, t])
 	return (
-		<div
-			data-testid="chat-view"
-			className="flex h-full min-h-0 flex-col"
-			style={{ display: isHidden ? "none" : "flex" }}>
+		<div className="flex h-full min-h-0" style={{ display: isHidden ? "none" : "flex" }}>
+			<div data-testid="chat-view" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
 			{view ? (
 				<>
 					<div className="flex justify-end px-3 py-1">
@@ -704,6 +703,8 @@ const ChatView = forwardRef<ChatViewRef, ChatViewProps>(({ isHidden }, ref) => {
 			</div>
 			{disabled && <ProfileViolationWarning />}
 			<div id="roo-portal" />
+			</div>
+			<SubAgentPanel />
 		</div>
 	)
 })

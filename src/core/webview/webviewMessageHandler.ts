@@ -3799,6 +3799,18 @@ export const webviewMessageHandler = async (
 			await handleOpenRulesDirectory(provider, getCurrentCwd(), message)
 			break
 		}
+		// Sub-agent messages (ADR 0002)
+		case "subagentListRequest":
+		case "subagentSaveProfile":
+		case "subagentDeleteProfile":
+		case "subagentProbeRequest":
+		case "subagentChatRequest":
+		case "subagentChatCancel":
+		case "subagentClearHistory": {
+			const { handleSubagentMessage } = await import("./subagentMessageHandler")
+			await handleSubagentMessage(provider, message)
+			break
+		}
 		case "openCommandFile": {
 			try {
 				if (message.text) {
