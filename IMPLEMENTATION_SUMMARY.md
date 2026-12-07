@@ -216,6 +216,16 @@ const result = await orchestrator.executeTask({
 
 ## 🔧 Technical Details
 
+### Full-Repo Code Audit (2026-12-07, subagent, 40 tool calls)
+Audit covered all 4 new modules + mocks + extension.ts + repo-wide secret/TODO/type-safety scan.
+- **Critical**: 0 (no hardcoded secrets; zero `any` in new modules)
+- **Fixed** (commit d48fd243): H-1 per-segment network detection, H-2 no fake success, M-1 timeoutMs enforcement, M-2 quote-aware splitting + literal blacklist containment, M-3 segment blacklist priority, M-4 Disposable mock as constructor, L-2 batch timer cleanup, L-3 workflow variable isolation
+- **Fixed after audit**: M-5 checkSupervision async I/O in extension.ts, M-1 remainder globalTimeoutMs enforcement
+- **Deferred by design (H-3 integration)**: shell command execution and its approval flow live in the Rust host (`crates/octocode-host/src/agent.rs`, harness `--permission-mode`), not in TypeScript. Wiring security-policy into that flow is a cross-language feature that must be planned deliberately; the TS modules are currently dead code (zero external imports) and pose no runtime risk. Integration hook points when ready:
+  1. `octocode-host` permission callback → forward command + rawInput to a TS-side `SecurityPolicyManager.evaluate()` before granting
+  2. `TaskApprovals`/`WorkbenchMcpServer.requestApproval` → attach policy decision as approval metadata
+  3. Register module disposables in `extension.ts` `context.subscriptions` at integration time
+
 ### Git Repository State:
 ```
 Local:  master (50092921)

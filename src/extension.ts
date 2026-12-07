@@ -380,7 +380,7 @@ export async function activate(context: vscode.ExtensionContext) {
 				requestRollover(event.session_id, false, event.task_id)
 		}),
 	)
-	const checkSupervision = () => {
+	const checkSupervision = async () => {
 		if (!supervisionPath) return
 		let snapshot: {
 			at?: string
@@ -388,7 +388,9 @@ export async function activate(context: vscode.ExtensionContext) {
 			recovery_pending?: string[]
 		}
 		try {
-			snapshot = JSON.parse(fs.readFileSync(supervisionPath, "utf8"))
+			// Async read: a slow storage device must not block the extension host
+			// on the 30s supervision timer (audit finding M-5)
+			snapshot = JSON.parse(await fs.promises.readFile(supervisionPath, "utf8"))
 		} catch {
 			return
 		}

@@ -83,6 +83,21 @@ describe("AgentOrchestrator", () => {
 			expect(result.error).toContain("timed out")
 		})
 
+		it("should enforce cluster globalTimeoutMs when smaller than agent timeout", async () => {
+			const orchestrator = new AgentOrchestrator(
+				makeConfig({
+					globalTimeoutMs: 20,
+					agents: [{ id: "slow", name: "Slow Agent", timeoutMs: 60_000 }],
+					middleware: [() => new Promise(() => {})],
+				}),
+			)
+
+			const result = await orchestrator.executeTask({ id: "task-global-timeout", agentId: "slow", input: "x" })
+
+			expect(result.success).toBe(false)
+			expect(result.error).toContain("timed out")
+		})
+
 		it("should store task results", async () => {
 			const orchestrator = new AgentOrchestrator(makeConfig())
 			await orchestrator.executeTask({ id: "task-3", agentId: "coder", input: "x" })

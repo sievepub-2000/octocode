@@ -135,8 +135,8 @@ export class AgentOrchestrator {
 				metadata: {},
 			}
 
-			// Execute through middleware pipeline (with optional per-agent timeout)
-			const finalContext = await this.runPipeline(context, agent.timeoutMs)
+			// Execute through middleware pipeline (with optional per-agent/global timeout)
+			const finalContext = await this.runPipeline(context, this.effectiveTimeoutMs(agent.timeoutMs))
 
 			// SECURITY: agent execution is intentionally NOT implemented yet.
 			// Returning success here would produce false-success telemetry and
@@ -171,7 +171,18 @@ export class AgentOrchestrator {
 	}
 
 	/**
-	 * Run the middleware pipeline, enforcing the agent's timeoutMs when set.
+	 * Compute the effective timeout: the smallest positive value among the
+	 * per-agent timeout and the cluster-wide globalTimeoutMs (audit finding M-1).
+	 */
+	private effectiveTimeoutMs(agentTimeoutMs?: number): number | undefined {
+		const candidates = [agentTimeoutMs, this.config.globalTimeoutMs].filter(
+			(value): value is number => value !== undefined && Number.isFinite(value) && value > 0,
+		)
+		return candidates.length > 0 ? Math.min(...candidates) : undefined
+	}
+
+	/**
+	 * Run the middleware pipeline, enforcing the effective timeout when set.
 	 */
 	private async runPipeline(context: MiddlewareContext, timeoutMs?: number): Promise<MiddlewareContext> {
 		const execution = this.middlewarePipeline.execute(context)
