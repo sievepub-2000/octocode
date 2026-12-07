@@ -15,7 +15,8 @@
  */
 
 export { SecurityPolicyManager, createSecurityPolicyManager, DEFAULT_SAFE_POLICY } from "./manager"
-export { extractCommandFromRawInput, matchesPattern, widensAccess, findMatchingPattern, hasShellChaining, splitShellCommands } from "./utils"
+export { extractCommandFromRawInput, matchesPattern, widensAccess, findMatchingPattern, hasShellChaining, splitShellCommands, normalizeForNetworkDetection } from "./utils"
+export { createCapabilitySecurityGate, type CapabilitySecurityGate } from "./capabilityGate"
 export type {
 	PolicyDecision,
 	SecurityPolicy,

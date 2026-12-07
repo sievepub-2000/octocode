@@ -141,8 +141,14 @@ export class SecurityPolicyManager {
 		//    a fork bomb embedded in a chain are caught even when anchoring fails.
 		const blacklist = this.policy.patterns.filter((p) => p.type === "-")
 		const fullMatch = findMatchingPattern(command, blacklist)
+		// Literal containment is checked against both the raw and the
+		// whitespace-normalized command so unusual spacing cannot evade it
+		const normalizedCommand = command.replace(/\s+/g, " ")
 		const literalBlock = blacklist.some(
-			(p) => !p.pattern.includes("*") && !p.pattern.includes("?") && command.includes(p.pattern),
+			(p) =>
+				!p.pattern.includes("*") &&
+				!p.pattern.includes("?") &&
+				(command.includes(p.pattern) || normalizedCommand.includes(p.pattern.replace(/\s+/g, " "))),
 		)
 		if (fullMatch || literalBlock) {
 			const matched = fullMatch ?? blacklist.find((p) => command.includes(p.pattern))

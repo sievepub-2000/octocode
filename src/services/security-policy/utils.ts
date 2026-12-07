@@ -96,48 +96,100 @@ export function hasShellChaining(command: string): boolean {
 
 /**
  * Split a chained command into individual segments.
- * Splits on chaining operators and command-substitution boundaries while
- * respecting single/double quotes and backslash escapes, so metacharacters
- * inside quoted strings (e.g. `git commit -m "a && b"`) stay intact.
+ * 
+ * Splits on chaining operators and command-substitution boundaries while:
+ * - respecting single/double quotes and backslash escapes
+ * - treating `$(` substitutions as nested units: the text inside the
+ *   parentheses is extracted and recursively split so payloads like
+ *   `rm -rf $(echo /)` yield the inner command as its own segment
+ *   (audit C3, GLM review — naive paren splitting hid the payload)
+ * 
  * Falls back to the original command when no chaining is present.
  */
 export function splitShellCommands(command: string): string[] {
 	const segments: string[] = []
-	let current = ""
-	let quote: "'" | '"' | "`" | null = null
 
-	for (let i = 0; i < command.length; i++) {
-		const ch = command[i]
+	const scan = (text: string): void => {
+		let current = ""
+		let quote: "'" | '"' | "`" | null = null
+		let i = 0
 
-		// Backslash escape: consume the next character literally
-		if (ch === "\\" && i + 1 < command.length) {
-			current += ch + command[i + 1]
+		while (i < text.length) {
+			const ch = text[i]
+
+			// Backslash escape: consume the next character literally
+			if (ch === "\\" && i + 1 < text.length) {
+				current += ch + text[i + 1]
+				i += 2
+				continue
+			}
+
+			if (quote) {
+				current += ch
+				if (ch === quote) quote = null
+				i++
+				continue
+			}
+
+			if (ch === "'" || ch === '"' || ch === "`") {
+				quote = ch
+				current += ch
+				i++
+				continue
+			}
+
+			// Command substitution `$(`: close the current segment, then scan
+			// the substitution body (balanced parens, quote-aware) recursively
+			if (ch === "$" && text[i + 1] === "(") {
+				segments.push(current)
+				current = ""
+
+				let depth = 1
+				let body = ""
+				let j = i + 2
+				let bodyQuote: "'" | '"' | null = null
+				while (j < text.length && depth > 0) {
+					const bodyCh = text[j]
+					if (bodyQuote) {
+						body += bodyCh
+						if (bodyCh === bodyQuote) bodyQuote = null
+						j++
+						continue
+					}
+					if (bodyCh === "'" || bodyCh === '"') {
+						bodyQuote = bodyCh
+						body += bodyCh
+						j++
+						continue
+					}
+					if (bodyCh === "(") depth++
+					if (bodyCh === ")") {
+						depth--
+						if (depth === 0) break
+					}
+					body += bodyCh
+					j++
+				}
+				scan(body)
+				i = j + 1
+				continue
+			}
+
+			if (";&|()\n".includes(ch)) {
+				segments.push(current)
+				current = ""
+				i++
+				continue
+			}
+
+			current += ch
 			i++
-			continue
 		}
 
-		if (quote) {
-			current += ch
-			if (ch === quote) quote = null
-			continue
-		}
-
-		if (ch === "'" || ch === '"' || ch === "`") {
-			quote = ch
-			current += ch
-			continue
-		}
-
-		if (";&|()\n".includes(ch)) {
-			segments.push(current)
-			current = ""
-			continue
-		}
-
-		current += ch
+		segments.push(current)
 	}
 
-	segments.push(current)
+	scan(command)
 	return segments.map((segment) => segment.trim()).filter((segment) => segment.length > 0)
 }
 
@@ -165,18 +217,60 @@ const NETWORK_COMMAND_PATTERNS: RegExp[] = [
 ]
 
 /**
+ * Normalize a command for network detection by stripping wrappers that can
+ * hide the real binary (audit C2, GLM review):
+ * - environment assignments: `FOO=bar curl ...`
+ * - wrapper commands and their flags/numeric args: sudo/doas/nohup/nice/setsid/time/env/xargs/command
+ * - path prefixes on the binary: `/usr/bin/curl`, `./wget`
+ */
+export function normalizeForNetworkDetection(command: string): string {
+	let effective = command.trim()
+
+	// Strip leading environment assignments (VAR=value, quoted or not)
+	effective = effective.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, "")
+
+	const wrapperPattern =
+		/^(?:sudo|doas|nohup|nice|setsid|timeout|time|env|xargs|command)(?:\s+(?:-{1,2}[A-Za-z][\w-]*(?:=\S*)?|\d+))*\s+/i
+
+	let changed = true
+	while (changed) {
+		changed = false
+
+		// Strip one round of wrapper prefixes (loop handles stacked wrappers)
+		const strippedWrappers = effective.replace(wrapperPattern, "")
+		if (strippedWrappers !== effective) {
+			effective = strippedWrappers
+			changed = true
+		}
+
+		// Reduce the binary to its basename (/usr/bin/curl -> curl, ./wget -> wget)
+		const firstSpace = effective.indexOf(" ")
+		const firstToken = firstSpace === -1 ? effective : effective.slice(0, firstSpace)
+		if (firstToken.includes("/")) {
+			const basename = firstToken.split("/").pop() || firstToken
+			effective = basename + (firstSpace === -1 ? "" : effective.slice(firstSpace))
+			changed = true
+		}
+	}
+
+	return effective
+}
+
+/**
  * Check if a command widens access (e.g., network operations)
  * Network operations should NEVER be auto-approved without explicit user consent.
  * 
  * SECURITY NOTE: rawInput.widens_access is agent-supplied data and can lie.
  * An explicit `true` forces widening, but an explicit `false` does NOT
- * suppress heuristic detection — heuristics always run.
+ * suppress heuristic detection — heuristics always run on a normalized form
+ * of the command (wrappers, env assignments and path prefixes stripped).
  * 
- * Detection is heuristic and checks the first token (after stripping
- * common wrapper prefixes like sudo/xargs). Commands like `bash -c "wget ..."`
- * cannot be fully detected without executing them; the default policy blocks
- * such wrappers explicitly and callers should treat unknown commands
- * conservatively via the policy default decision.
+ * LIMITATION (audit C4): the analyzer sees the joined command string, not the
+ * executor's argv. If the executor runs argv-style (no shell), separator
+ * characters inside args are literal data and segment analysis is
+ * over-conservative (worst-wins keeps this safe, never a bypass). If the
+ * executor builds a quoted shell string, analysis may over-block. Callers
+ * needing exact semantics should pass structured argv to the executor.
  * 
  * @param rawInput - Structured input from agent
  * @returns true if this command widens access
@@ -192,8 +286,7 @@ export function widensAccess(rawInput: RawInput | undefined): boolean {
 	const command = extractCommandFromRawInput(rawInput)
 	if (!command) return false
 
-	// Strip common wrapper prefixes so "sudo curl ..." is still detected
-	const effective = command.replace(/^(sudo|xargs|doas)\s+/i, "")
+	const effective = normalizeForNetworkDetection(command)
 
 	return NETWORK_COMMAND_PATTERNS.some((pattern) => pattern.test(effective))
 }

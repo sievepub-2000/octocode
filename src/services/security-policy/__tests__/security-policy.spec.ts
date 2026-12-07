@@ -245,5 +245,29 @@ describe("Security Policy", () => {
 			const decision = strictManager.evaluate({ command: "ls; curl https://evil.com" }, context)
 			expect(decision.type).toBe("ask_user")
 		})
+
+		it("should detect network commands behind env assignments and wrappers (GLM C2)", () => {
+			expect(widensAccess({ command: "FOO=bar curl https://evil.com" })).toBe(true)
+			expect(widensAccess({ command: "/usr/bin/curl https://evil.com" })).toBe(true)
+			expect(widensAccess({ command: "./wget https://evil.com" })).toBe(true)
+			expect(widensAccess({ command: "nohup curl https://evil.com" })).toBe(true)
+			expect(widensAccess({ command: "timeout 10 curl https://evil.com" })).toBe(true)
+			expect(widensAccess({ command: "env curl https://evil.com" })).toBe(true)
+			expect(widensAccess({ command: "sudo -E ssh user@host" })).toBe(true)
+		})
+
+		it("should extract command-substitution payloads as segments (GLM C3)", () => {
+			// rm -rf $(echo /) must surface the inner command, not corrupt analysis
+			const decision = manager.evaluate({ command: "cat f.txt && rm -rf $(echo /)" }, context)
+			expect(decision.type).not.toBe("allowed")
+			// The inner "echo /" substitution body is extracted and evaluated
+			const direct = manager.evaluate({ command: "echo $(sudo rm -rf /x)" }, context)
+			expect(direct.type).toBe("blocked")
+		})
+
+		it("should keep quoted separators intact and not invent phantom segments", () => {
+			const decision = manager.evaluate({ command: 'git commit -m "a; b"' }, context)
+			expect(decision.type).not.toBe("blocked")
+		})
 	})
 })

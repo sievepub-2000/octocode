@@ -12,7 +12,11 @@ import { DAP_ACTIONS, DapBus, type DapRequest } from "./dapBus"
 import { type ToolHub, type ToolHubInvokeRequest } from "./toolHub"
 import { requireWorkbenchPermission, type WorkbenchPermissionOperation } from "./toolPermissions"
 import { blockedBrowserUrl, readEvalManifest } from "./evalManifest"
+import { createCapabilitySecurityGate } from "../security-policy/capabilityGate"
 import { ARTIFACT_VIEW_COLUMN, showTextDocumentInArtifactSlot } from "../../integrations/misc/artifactSlot"
+
+/** Blacklist-only gate rejecting dangerous payloads in host capability invocations (H-3 wiring) */
+const capabilitySecurityGate = createCapabilitySecurityGate()
 
 export type WorkbenchMcpEndpoint = { url: string; token: string }
 type HostCall = (method: string, params: Record<string, unknown>) => Promise<unknown>
@@ -547,6 +551,13 @@ export async function dispatchOctocodeApi(
 	if (!task) throw new Error("OctoCode task identity is not active")
 	if (capability.access !== "read" && (task.permissionProfile !== "full" || task.readOnly)) {
 		throw new Error(`OctoCode permission profile does not allow ${method}`)
+	}
+	// Command security gate: reject dangerous payloads before reaching the host (H-3)
+	if (capability.access !== "read") {
+		const gateDecision = capabilitySecurityGate.evaluate(capability.name, payload)
+		if (gateDecision.type === "blocked") {
+			throw new Error(`OctoCode method ${method} blocked by command security policy: ${gateDecision.reason}`)
+		}
 	}
 	return hostCall(method, bindAgentHostParams(method, payload, task))
 }

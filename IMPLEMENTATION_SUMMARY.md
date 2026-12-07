@@ -214,6 +214,16 @@ const result = await orchestrator.executeTask({
 
 ---
 
+### GLM Review (2026-12-07, glm53 via 2.2.2.2:8000 oMLX) and H-3 Wiring
+GLM independently reviewed the hardened security-policy + orchestrator and found three real issues, all fixed with regression tests:
+- **C2**: network heuristics missed env-assignment prefixes (`FOO=bar curl`), path-prefixed binaries (`/usr/bin/curl`, `./wget`), and second-token wrappers (`nohup`, `timeout 10`, `env`, `setsid`) → added `normalizeForNetworkDetection()` stripping loop
+- **C3**: naive paren splitting corrupted `$(...)` substitution payloads (`rm -rf $(echo /)` hid the inner command) → splitter now extracts substitution bodies as recursively-split segments; literal blacklist containment also checks the whitespace-normalized command
+- **C4** (design): analyzer sees the joined string, not executor argv → documented limitation; worst-wins combination keeps this conservative (over-block, never bypass)
+
+**H-3 wiring delivered**: `createCapabilitySecurityGate()` (blacklist-only, default-allowed) is now wired into `WorkbenchMcpServer.dispatchOctocodeApi` — every non-read host capability invocation from external agents is screened for dangerous shell payloads before reaching the runtime. This is the first production integration of the security-policy module (previously dead code). Shell-command-level enforcement still requires the Rust host approval-forwarding channel (see deferred items below).
+
+**L-4 disposition**: `migrateSettings.ts` retained deliberately — migrations are one-shot guarded and `migrateDefaultCommands` closes a real security hole; the stale "remove September 2025" TODO was replaced with an accurate retention note.
+
 ## 🔧 Technical Details
 
 ### Full-Repo Code Audit (2026-12-07, subagent, 40 tool calls)

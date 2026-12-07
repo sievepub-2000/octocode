@@ -11,7 +11,12 @@ const deprecatedCustomModesJSONFilename = "custom_modes.json"
 /**
  * Migrates old settings files to new file names and removes commands from old defaults
  *
- * TODO: Remove this migration code in September 2025 (6 months after implementation)
+ * NOTE (2026-12 audit): the original "remove in September 2025" deadline passed, but
+ * this code is intentionally retained: every migration is a one-shot guarded by a
+ * globalState key or file-existence check, and migrateDefaultCommands closes a real
+ * security hole (npm install/test/tsc as pre-approved defaults). Removing it would
+ * leave installs that skipped the migration window unprotected. Revisit only after
+ * the supported upgrade window no longer spans pre-migration versions.
  */
 export async function migrateSettings(
 	context: vscode.ExtensionContext,
