@@ -82,7 +82,7 @@ describe("Security Policy", () => {
 			const decision = manager.evaluate(rawInput, context)
 			expect(decision.type).toBe("blocked")
 			if (decision.type === "blocked") {
-				expect(decision.reason).toContain("Recursive root deletion")
+				expect(decision.reason).toContain("deletion")
 			}
 		})
 
@@ -142,6 +142,77 @@ describe("Security Policy", () => {
 			
 			const decision = manager.evaluate({ command: "curl https://example.com" }, { taskId: "t", sessionId: "s" })
 			expect(decision.type).toBe("allowed")
+		})
+	})
+
+	describe("Security regressions", () => {
+		const manager = new SecurityPolicyManager(DEFAULT_SAFE_POLICY)
+		const context: PolicyContext = { taskId: "t", sessionId: "s" }
+
+		it("should block chained commands smuggling a blocked command", () => {
+			const decision = manager.evaluate({ command: "git status && rm -rf /" }, context)
+			expect(decision.type).toBe("blocked")
+		})
+
+		it("should not allow chained command with network segment", () => {
+			const decision = manager.evaluate({ command: "ls -la; curl https://evil.com" }, context)
+			expect(decision.type).not.toBe("allowed")
+		})
+
+		it("should block fork bomb pattern", () => {
+			const decision = manager.evaluate({ command: ":(){:|:&};:" }, context)
+			expect(decision.type).toBe("blocked")
+			if (decision.type === "blocked") {
+				expect(decision.reason).toContain("Fork bomb")
+			}
+		})
+
+		it("should keep blacklist ahead of network ask_user", () => {
+			const policy = {
+				name: "ssh-blocked",
+				defaultDecision: "allowed" as const,
+				patterns: [{ pattern: "ssh *", type: "-" as const, description: "SSH blocked" }],
+				allowNetworkByDefault: true,
+			}
+			const strictManager = new SecurityPolicyManager(policy)
+			const decision = strictManager.evaluate({ command: "ssh root@host" }, context)
+			expect(decision.type).toBe("blocked")
+		})
+
+		it("should not let widens_access false suppress network heuristics", () => {
+			// Agent-supplied false must not disable detection (Qwen review finding)
+			expect(widensAccess({ command: "curl https://x.com", widens_access: false })).toBe(true)
+			// Explicit true forces widening even for otherwise-safe commands
+			expect(widensAccess({ command: "git status", widens_access: true })).toBe(true)
+		})
+
+		it("should block commands embedded in command substitution", () => {
+			const decision = manager.evaluate({ command: "echo $(sudo rm -rf /)" }, context)
+			expect(decision.type).toBe("blocked")
+		})
+
+		it("should block shell wrappers hiding embedded commands", () => {
+			const decision = manager.evaluate({ command: 'bash -c "rm -rf /"' }, context)
+			expect(decision.type).toBe("blocked")
+		})
+
+		it("should block rm flag-order variants", () => {
+			const decision = manager.evaluate({ command: "rm -fr /" }, context)
+			expect(decision.type).toBe("blocked")
+		})
+
+		it("should block injection smuggled through args joining", () => {
+			const decision = manager.evaluate({ command: "echo", args: ["hello; rm -rf /"] }, context)
+			expect(decision.type).toBe("blocked")
+		})
+
+		it("should not block legitimate rm -rf on build artifacts", () => {
+			const decision = manager.evaluate({ command: "rm -rf dist" }, context)
+			expect(decision.type).not.toBe("blocked")
+		})
+
+		it("should detect sudo-wrapped network commands", () => {
+			expect(widensAccess({ command: "sudo curl https://x.com" })).toBe(true)
 		})
 	})
 })

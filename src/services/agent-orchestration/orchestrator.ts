@@ -24,6 +24,11 @@ export class AgentOrchestrator {
 	private middlewarePipeline: MiddlewarePipeline
 	private activeTasks: Map<string, AgentTask> = new Map()
 	private taskResults: Map<string, TaskResult> = new Map()
+	/** Monotonic counter guaranteeing unique workflow task ids */
+	private taskCounter = 0
+	/** Cap on retained results to bound long-running memory growth */
+	private static readonly MAX_RETAINED_RESULTS = 1000
+	private disposed = false
 
 	constructor(config: AgentClusterConfig) {
 		this.config = config
@@ -91,24 +96,29 @@ export class AgentOrchestrator {
 		// Validate agent exists
 		const agent = this.agents.get(task.agentId)
 		if (!agent) {
-			return {
+			const result: TaskResult = {
 				taskId: task.id,
 				success: false,
 				error: `Agent not found: ${task.agentId}`,
 				executionTimeMs: Date.now() - startTime,
 				iterations: 0,
 			}
+			this.recordResult(result)
+			return result
 		}
 
-		// Check concurrency limit
-		if (this.activeTasks.size >= (this.config.maxConcurrentTasks || Infinity)) {
-			return {
+		// Check concurrency limit (0 means "no new tasks", not "unlimited")
+		const concurrencyLimit = this.config.maxConcurrentTasks
+		if (concurrencyLimit !== undefined && this.activeTasks.size >= concurrencyLimit) {
+			const result: TaskResult = {
 				taskId: task.id,
 				success: false,
 				error: "Maximum concurrent tasks reached",
 				executionTimeMs: Date.now() - startTime,
 				iterations: 0,
 			}
+			this.recordResult(result)
+			return result
 		}
 
 		// Track active task
@@ -141,7 +151,7 @@ export class AgentOrchestrator {
 			}
 
 			// Store result
-			this.taskResults.set(task.id, result)
+			this.recordResult(result)
 
 			return result
 		} catch (error) {
@@ -153,7 +163,7 @@ export class AgentOrchestrator {
 				iterations: 0,
 			}
 
-			this.taskResults.set(task.id, result)
+			this.recordResult(result)
 			return result
 		} finally {
 			this.activeTasks.delete(task.id)
@@ -161,7 +171,25 @@ export class AgentOrchestrator {
 	}
 
 	/**
-	 * Execute a workflow graph
+	 * Record a task result, evicting the oldest entries beyond the retention cap.
+	 */
+	private recordResult(result: TaskResult): void {
+		if (this.disposed) return
+
+		this.taskResults.set(result.taskId, result)
+
+		// Evict oldest results when over cap (Map preserves insertion order)
+		while (this.taskResults.size > AgentOrchestrator.MAX_RETAINED_RESULTS) {
+			const oldestKey = this.taskResults.keys().next().value
+			if (oldestKey === undefined) break
+			this.taskResults.delete(oldestKey)
+		}
+	}
+
+	/**
+	 * Execute a workflow graph.
+	 * Currently supports linear "agent" nodes; cycle detection prevents
+	 * infinite loops from cyclic graph configurations.
 	 * 
 	 * @param workflowId - Workflow to execute
 	 * @param initialInput - Initial input
@@ -174,16 +202,28 @@ export class AgentOrchestrator {
 		}
 
 		const results: TaskResult[] = []
+		const visited = new Set<string>()
 		let currentNodeId = workflow.entryNode
 
-		// Simple linear execution (TODO: implement full graph traversal)
 		while (currentNodeId) {
+			if (visited.has(currentNodeId)) {
+				throw new Error(`Workflow cycle detected at node "${currentNodeId}" in workflow "${workflowId}"`)
+			}
+			visited.add(currentNodeId)
+
 			const node = workflow.nodes.find((n) => n.id === currentNodeId)
 			if (!node) break
 
-			// Create task for this node
+			if (node.type !== "agent") {
+				throw new Error(
+					`Unsupported workflow node type "${node.type}" at node "${node.id}"; only "agent" nodes are implemented`,
+				)
+			}
+
+			// Create task for this node (counter guarantees uniqueness)
+			this.taskCounter++
 			const task: AgentTask = {
-				id: `${workflowId}-${node.id}-${Date.now()}`,
+				id: `${workflowId}-${node.id}-${this.taskCounter}`,
 				agentId: node.agentId,
 				input: initialInput,
 				context: workflow.variables,
@@ -237,9 +277,11 @@ export class AgentOrchestrator {
 	}
 
 	/**
-	 * Shutdown and cleanup
+	 * Shutdown and cleanup. After shutdown, in-flight tasks may complete but
+	 * their results are not retained.
 	 */
 	shutdown(): void {
+		this.disposed = true
 		this.activeTasks.clear()
 		this.taskResults.clear()
 		this.middlewarePipeline.clear()

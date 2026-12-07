@@ -93,11 +93,17 @@ export interface MiddlewareContext {
 }
 
 /**
+ * Middleware next handler. Optionally accepts a transformed context to pass
+ * downstream; when called without arguments the current context continues.
+ */
+export type MiddlewareNext = (ctx?: MiddlewareContext) => Promise<MiddlewareContext>
+
+/**
  * Middleware function
  */
 export type Middleware = (
 	context: MiddlewareContext,
-	next: () => Promise<MiddlewareContext>,
+	next: MiddlewareNext,
 ) => Promise<MiddlewareContext>
 
 /**

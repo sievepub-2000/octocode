@@ -26,8 +26,6 @@ export interface BatchUpdate<T = unknown> {
 	data: T
 	/** Timestamp when queued */
 	timestamp: number
-	/** Whether this update has been flushed */
-	flushed?: boolean
 }
 
 /**

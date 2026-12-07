@@ -10,4 +10,4 @@
 
 export { SpringAnimator, createSpringAnimator } from "./spring-animator"
 export { LiveValue, createLiveValue } from "./live-value"
-export type { SpringConfig, AnimationFrame } from "./types"
+export type { SpringConfig, AnimationFrame, AnimationCallback, LiveValueSubscriber } from "./types"

@@ -8,4 +8,4 @@
  */
 
 export { StreamingOptimizer, createStreamingOptimizer } from "./optimizer"
-export type { StreamingConfig, BatchUpdate, CoalescedSave } from "./types"
+export type { StreamingConfig, BatchUpdate, CoalescedSave, FlushCallback, SaveCallback } from "./types"

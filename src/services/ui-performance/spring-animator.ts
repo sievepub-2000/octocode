@@ -24,6 +24,7 @@ export class SpringAnimator {
 	private targetValue: number
 	private velocity: number
 	private animationFrameId: number | null = null
+	private fallbackTimerId: NodeJS.Timeout | null = null
 	private lastTimestamp: number | null = null
 	private callback: AnimationCallback | null = null
 	private isRunning = false
@@ -89,6 +90,10 @@ export class SpringAnimator {
 			cancelAnimationFrame(this.animationFrameId)
 			this.animationFrameId = null
 		}
+		if (this.fallbackTimerId !== null) {
+			clearTimeout(this.fallbackTimerId)
+			this.fallbackTimerId = null
+		}
 	}
 
 	/**
@@ -112,14 +117,15 @@ export class SpringAnimator {
 	}
 
 	/**
-	 * Schedule the next animation frame
+	 * Schedule the next animation frame, tracking the handle so stop()
+	 * can cancel it in either environment.
 	 */
 	private scheduleFrame(): void {
 		if (typeof requestAnimationFrame !== "undefined") {
 			this.animationFrameId = requestAnimationFrame((timestamp) => this.tick(timestamp))
 		} else {
 			// Fallback for non-browser environments (testing)
-			setTimeout(() => this.tick(Date.now()), 16)
+			this.fallbackTimerId = setTimeout(() => this.tick(Date.now()), 16)
 		}
 	}
 
@@ -129,14 +135,20 @@ export class SpringAnimator {
 	private tick(timestamp: number): void {
 		if (!this.isRunning) return
 
+		this.fallbackTimerId = null
+
 		if (this.lastTimestamp === null) {
 			this.lastTimestamp = timestamp
 			this.scheduleFrame()
 			return
 		}
 
-		// Calculate delta time in seconds
-		const dt = Math.min((timestamp - this.lastTimestamp) / 1000, 0.064) // Cap at ~60ms
+		// Delta time in seconds, capped for stability. Semi-implicit Euler
+		// stays stable for dt < 2*sqrt(mass/stiffness); use half that bound
+		// (also capped at 64ms) so high-stiffness configs cannot diverge.
+		const stabilityBound = Math.sqrt(this.config.mass / this.config.stiffness)
+		const maxDt = Math.min(0.064, stabilityBound * 0.5)
+		const dt = Math.min((timestamp - this.lastTimestamp) / 1000, maxDt)
 		this.lastTimestamp = timestamp
 
 		// Spring physics: F = -kx - cv
@@ -150,9 +162,6 @@ export class SpringAnimator {
 		this.velocity += acceleration * dt
 		this.currentValue += this.velocity * dt
 
-		// Emit frame
-		this.emitFrame()
-
 		// Check if animation is complete
 		const distanceToTarget = Math.abs(this.targetValue - this.currentValue)
 		const isComplete = distanceToTarget < this.config.precision && Math.abs(this.velocity) < this.config.precision
@@ -160,25 +169,36 @@ export class SpringAnimator {
 		if (isComplete) {
 			this.currentValue = this.targetValue
 			this.velocity = 0
-			this.stop()
-			this.emitFrame() // Final frame with exact value
-		} else {
-			this.scheduleFrame()
+			this.isRunning = false
+			// Emit final frame; a throwing callback must not leave isRunning stuck
+			this.emitFrame()
+			return
 		}
+
+		// Schedule next frame before emitting so a throwing callback
+		// cannot kill the animation loop
+		this.scheduleFrame()
+		this.emitFrame()
 	}
 
 	/**
-	 * Emit animation frame to callback
+	 * Emit animation frame to callback. Errors are contained so they can
+	 * never break the animation loop.
 	 */
 	private emitFrame(): void {
-		if (this.callback) {
-			const frame: AnimationFrame = {
-				value: this.currentValue,
-				velocity: this.velocity,
-				timestamp: Date.now(),
-				complete: !this.isRunning,
-			}
+		if (!this.callback) return
+
+		const frame: AnimationFrame = {
+			value: this.currentValue,
+			velocity: this.velocity,
+			timestamp: Date.now(),
+			complete: !this.isRunning,
+		}
+
+		try {
 			this.callback(frame)
+		} catch (error) {
+			console.error("[SpringAnimator] Animation callback error:", error)
 		}
 	}
 }

@@ -2,17 +2,20 @@
  * Security Policy Module for OctoCode
  * 
  * Implements command whitelist/blacklist with rawInput extraction,
- * glob/prefix matching, and widens_access detection based on OpenIDEA patterns.
+ * glob/prefix matching, shell chaining analysis, and widens_access detection
+ * based on OpenIDEA patterns.
  * 
  * Key features:
  * - Extracts command only from structured rawInput (never free-text title)
  * - Glob/prefix matching with word boundary rules
+ * - Shell chaining detection (&&, ||, ;, |, backticks, $()) with
+ *   per-segment evaluation; blacklist wins over whitelisted prefixes
  * - widens_access detection: network approval context never auto-approved
- * - PolicyDecision: Blocked(String) | Allowed | AskUser
+ * - PolicyDecision: allowed | blocked(reason) | ask_user(prompt)
  */
 
-export { SecurityPolicyManager } from "./manager"
-export { extractCommandFromRawInput, matchesPattern } from "./utils"
+export { SecurityPolicyManager, createSecurityPolicyManager, DEFAULT_SAFE_POLICY } from "./manager"
+export { extractCommandFromRawInput, matchesPattern, widensAccess, findMatchingPattern, hasShellChaining, splitShellCommands } from "./utils"
 export type {
 	PolicyDecision,
 	SecurityPolicy,

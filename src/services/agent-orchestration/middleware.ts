@@ -38,26 +38,28 @@ export class MiddlewarePipeline {
 	}
 
 	/**
-	 * Execute the middleware pipeline
+	 * Execute the middleware pipeline.
+	 * 
+	 * Context flows through the chain via return values: a middleware that
+	 * returns a transformed context passes it to downstream middlewares and
+	 * becomes the result of execute().
 	 * 
 	 * @param initialContext - Initial context to pass through pipeline
-	 * @returns Final context after all middlewares have executed
+	 * @returns Final context produced by the chain
 	 */
 	async execute(initialContext: MiddlewareContext): Promise<MiddlewareContext> {
-		let context = initialContext
+		const dispatch = (index: number): ((ctx: MiddlewareContext) => Promise<MiddlewareContext>) => {
+			if (index >= this.middlewares.length) {
+				// Terminal handler: pass the context through unchanged
+				return async (ctx) => ctx
+			}
+			const middleware = this.middlewares[index]
+			// next(optionalCtx) lets a middleware transform the context for
+			// downstream; the chain result flows back up through return values
+			return (ctx) => middleware(ctx, (override) => dispatch(index + 1)(override ?? ctx))
+		}
 
-		// Build the chain of middlewares
-		const chain = this.middlewares.reduceRight<() => Promise<MiddlewareContext>>(
-			(next, middleware) => {
-				return () => middleware(context, next)
-			},
-			async () => context, // Terminal handler
-		)
-
-		// Execute the chain
-		context = await chain()
-
-		return context
+		return dispatch(0)(initialContext)
 	}
 }
 
@@ -103,18 +105,20 @@ export function createErrorHandlingMiddleware(): Middleware {
 }
 
 /**
- * Create a middleware for timing metrics
+ * Create a middleware for timing metrics.
+ * endTime/duration are recorded even when downstream throws, because
+ * failed-task duration is exactly what monitoring needs most.
  */
 export function createTimingMiddleware(): Middleware {
 	return async (context, next) => {
 		context.timing.startTime = Date.now()
 
-		const result = await next()
-
-		context.timing.endTime = Date.now()
-		context.timing.duration = context.timing.endTime - context.timing.startTime
-
-		return result
+		try {
+			return await next()
+		} finally {
+			context.timing.endTime = Date.now()
+			context.timing.duration = context.timing.endTime - context.timing.startTime
+		}
 	}
 }
 

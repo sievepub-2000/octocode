@@ -2,11 +2,25 @@
  * Security Policy Manager
  * 
  * Main entry point for evaluating command security policies.
- * Implements whitelist/blacklist with rawInput-only extraction and widens_access detection.
+ * Implements whitelist/blacklist with rawInput-only extraction, widens_access
+ * detection, and shell chaining analysis.
+ * 
+ * Evaluation order (strictest wins):
+ * 1. Blacklist ("-" patterns) checked against the FULL command first, so
+ *    chaining cannot smuggle a blocked command past a whitelist prefix.
+ * 2. Chained commands are split and each segment evaluated; worst outcome wins.
+ * 3. Network-widening commands always require explicit approval unless the
+ *    policy opts in via allowNetworkByDefault.
  */
 
 import type { PolicyDecision, SecurityPolicy, RawInput, PolicyContext } from "./types"
-import { extractCommandFromRawInput, findMatchingPattern, widensAccess } from "./utils"
+import {
+	extractCommandFromRawInput,
+	findMatchingPattern,
+	widensAccess,
+	hasShellChaining,
+	splitShellCommands,
+} from "./utils"
 
 /**
  * Default safe policy that blocks dangerous commands and asks for network operations
@@ -15,18 +29,35 @@ export const DEFAULT_SAFE_POLICY: SecurityPolicy = {
 	name: "default-safe",
 	defaultDecision: "ask_user",
 	patterns: [
-		// Block destructive commands
+		// Block destructive commands (narrow targets to avoid false positives
+		// on legitimate operations like "rm -rf dist"). Include flag-order
+		// and long-flag variants of the most dangerous deletions.
+		{ pattern: "rm -rf /", type: "-", description: "Root directory deletion" },
 		{ pattern: "rm -rf /*", type: "-", description: "Recursive root deletion" },
-		{ pattern: "rm -rf *", type: "-", description: "Recursive current directory deletion" },
-		{ pattern: "sudo rm *", type: "-", description: "Sudo recursive deletion" },
+		{ pattern: "rm -fr /", type: "-", description: "Root directory deletion (swapped flags)" },
+		{ pattern: "rm -fr /*", type: "-", description: "Recursive root deletion (swapped flags)" },
+		{ pattern: "rm --recursive --force /*", type: "-", description: "Recursive root deletion (long flags)" },
+		{ pattern: "rm -rf .", type: "-", description: "Current directory deletion" },
+		{ pattern: "rm -rf ..", type: "-", description: "Parent directory deletion" },
+		{ pattern: "rm -rf ~*", type: "-", description: "Home directory deletion" },
 		{ pattern: ":(){:|:&};:", type: "-", description: "Fork bomb" },
 		{ pattern: "chmod -R 777 /*", type: "-", description: "World-writable root" },
 		{ pattern: "chown -R * /", type: "-", description: "Chown root filesystem" },
-		
+
+		// Block shell wrappers that can embed arbitrary commands, since
+		// anchored blacklist patterns cannot see inside them
+		{ pattern: "bash -c *", type: "-", description: "Shell wrapper hides embedded commands" },
+		{ pattern: "sh -c *", type: "-", description: "Shell wrapper hides embedded commands" },
+		{ pattern: "zsh -c *", type: "-", description: "Shell wrapper hides embedded commands" },
+		{ pattern: "xargs *", type: "-", description: "xargs executes arbitrary commands" },
+		{ pattern: "find * -exec *", type: "-", description: "find -exec runs arbitrary commands" },
+		{ pattern: "find * -delete", type: "-", description: "find -delete removes files" },
+
 		// Block privilege escalation
 		{ pattern: "sudo *", type: "-", description: "Sudo command (requires explicit approval)" },
 		{ pattern: "su *", type: "-", description: "Switch user (requires explicit approval)" },
-		
+		{ pattern: "doas *", type: "-", description: "Doas command (requires explicit approval)" },
+
 		// Allow common safe commands
 		{ pattern: "git status", type: "+" },
 		{ pattern: "git log *", type: "+" },
@@ -38,13 +69,24 @@ export const DEFAULT_SAFE_POLICY: SecurityPolicy = {
 		{ pattern: "pwd", type: "+" },
 		{ pattern: "whoami", type: "+" },
 		{ pattern: "date", type: "+" },
-		
+
 		// Ask for package managers (can modify system)
 		{ pattern: "npm install *", type: "?", description: "Install npm packages" },
 		{ pattern: "yarn add *", type: "?", description: "Add yarn package" },
 		{ pattern: "pip install *", type: "?", description: "Install Python package" },
 	],
 	allowNetworkByDefault: false,
+}
+
+/** Severity ranking for combining chained-command decisions */
+const DECISION_SEVERITY: Record<PolicyDecision["type"], number> = {
+	allowed: 0,
+	ask_user: 1,
+	blocked: 2,
+}
+
+function worstDecision(a: PolicyDecision, b: PolicyDecision): PolicyDecision {
+	return DECISION_SEVERITY[a.type] >= DECISION_SEVERITY[b.type] ? a : b
 }
 
 /**
@@ -84,7 +126,7 @@ export class SecurityPolicyManager {
 	evaluate(rawInput: RawInput | undefined, context: PolicyContext): PolicyDecision {
 		// Extract command from structured input only
 		const command = extractCommandFromRawInput(rawInput)
-		
+
 		if (!command) {
 			// No command found - this shouldn't happen for valid requests
 			return {
@@ -93,35 +135,76 @@ export class SecurityPolicyManager {
 			}
 		}
 
-		// Check for widens_access (network operations)
-		const widens = widensAccess(rawInput)
-		if (widens && !this.policy.allowNetworkByDefault) {
-			// Network operations ALWAYS require explicit user approval
+		// 1. Blacklist scan on the FULL command: chaining must never smuggle
+		//    a blocked command past a whitelisted prefix.
+		const fullMatch = findMatchingPattern(
+			command,
+			this.policy.patterns.filter((p) => p.type === "-"),
+		)
+		if (fullMatch) {
 			return {
-				type: "ask_user",
-				prompt: `Command "${command}" may access the network. Do you approve?`,
+				type: "blocked",
+				reason: fullMatch.description || `Pattern "${fullMatch.pattern}" is blocked`,
 			}
 		}
 
-		// Find matching pattern (first match wins)
+		// 2. Chained commands: evaluate each segment, worst outcome wins
+		if (hasShellChaining(command)) {
+			const segments = splitShellCommands(command)
+			if (segments.length === 0) {
+				return { type: "blocked", reason: "Empty command chain" }
+			}
+
+			let worst: PolicyDecision = { type: "allowed" }
+			for (const segment of segments) {
+				const decision = this.evaluateSingle(segment, rawInput, context)
+				worst = worstDecision(worst, decision)
+				if (worst.type === "blocked") {
+					return worst
+				}
+			}
+			return worst
+		}
+
+		// 3. Single command evaluation
+		return this.evaluateSingle(command, rawInput, context)
+	}
+
+	/**
+	 * Evaluate a single (unchained) command segment.
+	 */
+	private evaluateSingle(command: string, rawInput: RawInput | undefined, context: PolicyContext): PolicyDecision {
+		// Network widening: never auto-approved unless policy opts in
+		const widens = widensAccess(rawInput) || context.isNetworkOperation === true
+		if (widens && !this.policy.allowNetworkByDefault) {
+			const promptContext = context.promptContext ? ` (${context.promptContext})` : ""
+			return {
+				type: "ask_user",
+				prompt: `Command "${command}" may access the network. Do you approve?${promptContext}`,
+			}
+		}
+
+		// Find matching pattern (first match wins among remaining types)
 		const matchedPattern = findMatchingPattern(command, this.policy.patterns)
 
 		if (matchedPattern) {
 			switch (matchedPattern.type) {
 				case "+":
 					return { type: "allowed" }
-				
+
 				case "-":
 					return {
 						type: "blocked",
 						reason: matchedPattern.description || `Pattern "${matchedPattern.pattern}" is blocked`,
 					}
-				
-				case "?":
+
+				case "?": {
+					const promptContext = context.promptContext ? ` (${context.promptContext})` : ""
 					return {
 						type: "ask_user",
-						prompt: matchedPattern.description || `Do you approve running "${command}"?`,
+						prompt: `${matchedPattern.description || `Do you approve running "${command}"?`}${promptContext}`,
 					}
+				}
 			}
 		}
 
@@ -129,18 +212,20 @@ export class SecurityPolicyManager {
 		switch (this.policy.defaultDecision) {
 			case "allowed":
 				return { type: "allowed" }
-			
+
 			case "blocked":
 				return {
 					type: "blocked",
 					reason: `Command "${command}" does not match any allowed pattern`,
 				}
-			
-			case "ask_user":
+
+			case "ask_user": {
+				const promptContext = context.promptContext ? ` (${context.promptContext})` : ""
 				return {
 					type: "ask_user",
-					prompt: `Do you approve running "${command}"?`,
+					prompt: `Do you approve running "${command}"?${promptContext}`,
 				}
+			}
 		}
 	}
 
