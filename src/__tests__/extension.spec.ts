@@ -26,6 +26,7 @@ vi.mock("vscode", () => ({
 		registerTextDocumentContentProvider: vi.fn(),
 		getConfiguration: vi.fn().mockReturnValue({
 			get: vi.fn().mockReturnValue([]),
+			update: vi.fn().mockResolvedValue(undefined),
 		}),
 		createFileSystemWatcher: vi.fn().mockReturnValue({
 			onDidCreate: vi.fn(),
@@ -45,6 +46,11 @@ vi.mock("vscode", () => ({
 	},
 	env: {
 		language: "en",
+	},
+	ConfigurationTarget: {
+		Global: 1,
+		Workspace: 2,
+		WorkspaceFolder: 3,
 	},
 	ExtensionMode: {
 		Production: 1,
