@@ -118,7 +118,6 @@ export function pruneMissingEditorsFromMemento(
 		// the extension host runs on Electron's Node, so no native dependency
 		// needs bundling. The workbench may hold the database; a locked file is
 		// tolerated and simply skipped — the live-tab cleanup covers that case.
-		// eslint-disable-next-line @typescript-eslint/no-var-requires
 		const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite")
 		const db = new DatabaseSync(dbPath)
 		try {
