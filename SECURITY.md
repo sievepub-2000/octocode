@@ -1,5 +1,17 @@
-# 安全问题报告
+# Security Policy
 
-请向作者 zillafan80@gmail.com 或 479729980@qq.com 私下报告可复现的安全问题，附上版本、受影响组件、最小复现步骤和影响说明。请勿在公开 issue 中提交令牌、个人数据或尚未修复漏洞的攻击细节。
+## Supported Versions
 
-当前维护 Windows x64 的最新稳定版本。收到报告后将核实影响、修复并在版本说明中记录；没有承诺固定响应时间。第三方依赖保留其原有许可证和安全公告。
+We actively patch only the most recent minor release of OctoCode Code. Older versions receive fixes at our discretion.
+
+## Reporting a Vulnerability
+
+Email support@octocode.dev with:
+
+- A short summary of the issue
+- Steps to reproduce or a proof of concept
+- Any logs, stack traces, or screenshots that might help us understand the problem
+
+We acknowledge reports within 48 hours and aim to release a fix or mitigation within 30 days. While we work on a resolution, please keep the details private.
+
+Thank you for helping us keep OctoCode Code users safe.
